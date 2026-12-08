@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CallStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum Speaker {
+  AGENT
+  CUSTOMER
+}
+
+/// One processed recording: what came in, what came out, and how long it took.
+model Call {
+  id     String     @id @default(uuid())
+  /// The caller's own identifier, unique so a re-submitted call is rejected
+  /// rather than transcribed twice.
+  callId String     @unique @map("call_id")
+  status CallStatus @default(QUEUED)
+
+  /// Key in object storage, not a path — workers may run on another host.
+  audioKey String @map("audio_key")
+
+  // Telephony metadata, known before a word is transcribed.
+  ani     String?
+  agentId String? @map("agent_id")
+
+  durationSeconds     Int?    @map("duration_seconds")
+  agentName           String? @map("agent_name")
+  customerName        String? @map("customer_name")
+  customerPhoneNumber String? @map("customer_phone_number")
+  language            String?
+
+  timings Json?
+  error   String?
+
+  queuedAt    DateTime  @default(now()) @map("queued_at")
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  turns CallTurn[]
+
+  /// Dashboards list by recency and filter by state.
+  @@index([status, queuedAt])
+  @@map("calls")
+}
+
+/// One turn of speech.
+///
+/// Stored as rows rather than a JSON blob on the call. A QA dashboard needs to
+/// search across transcripts — "every call where someone mentioned price" — and
+/// that is a query against this table, not a scan of serialised documents.
+model CallTurn {
+  id     String @id @default(uuid())
+  callId String @map("call_id")
+  call   Call   @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  /// Position in the call, so ordering never depends on timestamps.
+  sequence Int
+  speaker  Speaker
+
+  /// Seconds from the start of the recording. Rendered as HH:MM:SS on the way out.
+  startSeconds Float  @map("start_seconds")
+  endSeconds   Float  @map("end_seconds")
+  text         String
+
+  @@unique([callId, sequence])
+  @@index([callId, startSeconds])
+  @@map("call_turns")
+}

@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: callqa
+      POSTGRES_PASSWORD: callqa
+      POSTGRES_DB: callqa
+    ports:
+      # 5433 on the host: 5432 is commonly taken by another local Postgres.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U callqa"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build: .
+    environment:
+      STARTUP_ROLE: api
+      PORT: 3100
+      ENABLE_QUEUE_DASHBOARD: "false"
+      # The image's venv — must override any host PYTHON_BIN from .env
+      PYTHON_BIN: /opt/venv/bin/python
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://callqa:callqa@postgres:5432/callqa?schema=public
+      STORAGE_LOCAL_PATH: /data/storage
+    env_file: .env
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Migrations run in entrypoint.sh for the api role, so a fresh stack comes
+    # up with a schema. In a real deployment this belongs in a release step.
+
+  worker:
+    build: .
+    environment:
+      STARTUP_ROLE: worker
+      # The image's venv — must override any host PYTHON_BIN from .env
+      PYTHON_BIN: /opt/venv/bin/python
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://callqa:callqa@postgres:5432/callqa?schema=public
+      STORAGE_LOCAL_PATH: /data/storage
+    env_file: .env
+    volumes:
+      - storage:/data/storage
+      # Model weights are downloaded once and reused across restarts.
+      - models:/root/.cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Peak-hour capacity is a replica count. Each worker handles
+    # WORKER_CONCURRENCY calls at a time.
+    deploy:
+      replicas: 1
+
+volumes:
+  postgres:
+  storage:
+  models:

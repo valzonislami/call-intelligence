@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call Intelligence Engine</title>
+<style>
+  :root {
+    --bg: #f7f8f9;
+    --panel: #ffffff;
+    --ink: #1b2126;
+    --muted: #66727c;
+    --line: #e2e7ea;
+    --agent: #0e6b64;
+    --agent-bg: #e6f2f0;
+    --customer: #8a4b1f;
+    --customer-bg: #faefe6;
+    --accent: #0e6b64;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11171b; --panel: #182027; --ink: #e6edf1; --muted: #93a2ac; --line: #26323b;
+      --agent: #4fb3a8; --agent-bg: #15302e; --customer: #d99a6c; --customer-bg: #32241a;
+      --accent: #4fb3a8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1.25rem 4rem;
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.55 -apple-system, "Segoe UI", system-ui, sans-serif;
+  }
+  .wrap { max-width: 60rem; margin: 0 auto; }
+  header { margin-bottom: 1.75rem; }
+  h1 { margin: 0 0 .25rem; font-size: 1.5rem; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0; }
+
+  /* `display: block` matters: a <label> is inline by default, so the padding
+     and border would not form a box of their own. */
+  .drop {
+    display: block; width: 100%;
+    border: 2px dashed var(--line); border-radius: 10px; background: var(--panel);
+    padding: 2.5rem 1.5rem; text-align: center; cursor: pointer; transition: border-color .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--bg); }
+  .drop strong { display: block; margin-bottom: .35rem; font-size: 1rem; }
+  .drop span { display: block; color: var(--muted); font-size: .88rem; }
+  input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  .row { display: flex; gap: .75rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+  input[type=text], .row select {
+    flex: 1 1 12rem; min-width: 0; padding: .55rem .7rem; font: inherit;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink);
+  }
+  .row select { flex: 0 1 9rem; }
+  button {
+    padding: .55rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer;
+    border: 0; border-radius: 6px; background: var(--accent); color: #fff;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 1.1rem 1.25rem; margin-top: 1.25rem;
+  }
+  .card h2 { margin: 0 0 .8rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
+
+  .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .9rem; }
+  .meta div span { display: block; font-size: .74rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-bottom: .15rem; }
+  .meta div b { font-size: 1.02rem; font-weight: 600; }
+  .null { color: var(--muted); font-style: italic; font-weight: 400 !important; }
+
+  .stages { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .stage { font-size: .8rem; padding: .3rem .6rem; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+
+  .turn { display: grid; grid-template-columns: 5.5rem 5.5rem 1fr; gap: .7rem; padding: .4rem 0; border-top: 1px solid var(--line); align-items: baseline; }
+  .turn:first-of-type { border-top: 0; }
+  .time { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .who { font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: .1rem .4rem; border-radius: 4px; text-align: center; }
+  .who.Agent { color: var(--agent); background: var(--agent-bg); }
+  .who.Customer { color: var(--customer); background: var(--customer-bg); }
+
+  #status { margin-top: 1rem; font-size: .9rem; color: var(--muted); }
+  .err { color: #b3261e; }
+  .scroll { max-height: 30rem; overflow-y: auto; }
+
+  .listhead { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; flex-wrap: wrap; margin-bottom: .6rem; }
+  .listhead h2 { margin: 0; }
+  .listhead input { flex: 0 1 16rem; padding: .45rem .65rem; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+
+  .calls { display: flex; flex-direction: column; }
+  .callrow {
+    display: grid; grid-template-columns: 6.5rem 1fr auto auto; gap: .8rem;
+    padding: .55rem .25rem; border-top: 1px solid var(--line); align-items: baseline;
+    background: none; border-left: 0; border-right: 0; border-bottom: 0;
+    font: inherit; color: inherit; text-align: left; width: 100%;
+  }
+  .callrow:first-child { border-top: 0; }
+  .callrow[data-open] { cursor: pointer; }
+  .callrow[data-open]:hover { background: var(--bg); }
+  .callrow.active { background: var(--bg); }
+  .callrow .names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .callrow .sub { color: var(--muted); font-size: .82rem; }
+  .chip { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: .12rem .45rem; border-radius: 4px; text-align: center; }
+  .chip.completed { color: var(--agent); background: var(--agent-bg); }
+  .chip.processing, .chip.queued { color: var(--muted); background: var(--bg); border: 1px solid var(--line); }
+  .chip.failed { color: #b3261e; background: rgba(179,38,30,.1); }
+  .empty { color: var(--muted); font-size: .9rem; padding: .4rem 0; }
+  .hit { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--line); padding: .5rem .25rem; cursor: pointer; }
+  .hit:hover { background: var(--bg); }
+  .hit .sub { color: var(--muted); font-size: .82rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Call Intelligence Engine</h1>
+    <p class="sub">Demo harness. Upload a call recording; the API queues it, a worker transcribes and labels speakers, and the result is a structured transcript.</p>
+  </header>
+
+  <label class="drop" id="drop">
+    <strong>Drop a recording here, or click to choose</strong>
+    <span>wav, mp3, m4a, flac, ogg — up to 60 minutes</span>
+    <input type="file" id="file" accept="audio/*">
+  </label>
+
+  <div class="row">
+    <input type="text" id="callId" placeholder="call_id (auto-generated if blank)">
+    <input type="text" id="ani" placeholder="caller ID, e.g. +12025550147 (optional)">
+    <select id="language" title="Call language">
+      <option value="en" selected>English</option>
+      <option value="de">German</option>
+      <option value="es">Spanish</option>
+      <option value="fr">French</option>
+      <option value="it">Italian</option>
+      <option value="pt">Portuguese</option>
+    </select>
+    <button id="go" disabled>Process</button>
+  </div>
+
+  <div id="status"></div>
+
+  <div class="card">
+    <div class="listhead">
+      <h2>Call history</h2>
+      <input type="search" id="search" placeholder="Search all transcripts…">
+    </div>
+    <div id="calls" class="calls"><span class="empty">No calls processed yet.</span></div>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const drop = $('drop'), fileInput = $('file'), go = $('go'), status = $('status'), out = $('out');
+let chosen = null;
+
+/* Opened from disk, the page has no origin to send requests to and every fetch
+   fails with a bare "Failed to fetch". Point it at the API explicitly instead. */
+const API = location.protocol === 'file:' ? 'http://localhost:3100' : '';
+
+// Tell the user the API is unreachable on load, rather than at upload time.
+(async () => {
+  try {
+    const r = await fetch(API + '/health');
+    if (!r.ok) throw new Error('unhealthy');
+  } catch {
+    say('Cannot reach the API at ' + (API || location.origin) +
+        '. Start it with: npm run dev:api', true);
+  }
+})();
+
+['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', ev => { if (ev.dataTransfer.files[0]) pick(ev.dataTransfer.files[0]); });
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) pick(fileInput.files[0]); });
+
+function pick(f) {
+  chosen = f;
+  drop.querySelector('strong').textContent = f.name;
+  drop.querySelector('span').textContent = (f.size / 1048576).toFixed(1) + ' MB';
+  go.disabled = false;
+}
+
+go.addEventListener('click', async () => {
+  if (!chosen) return;
+  go.disabled = true; out.innerHTML = '';
+  const callId = $('callId').value.trim() || 'ui_' + Date.now();
+
+  const meta = { call_id: callId, language: $('language').value };
+  if ($('ani').value.trim()) meta.ani = $('ani').value.trim();
+
+  const body = new FormData();
+  body.append('audio', chosen);
+  body.append('metadata', JSON.stringify(meta));
+
+  say('Uploading…');
+  try {
+    const res = await fetch(API + '/api/v1/calls', { method: 'POST', body });
+    const submitted = await res.json();
+    if (!res.ok) throw new Error(submitted.error || 'Upload failed');
+    await poll(submitted.call_id);
+  } catch (e) {
+    // A bare "Failed to fetch" means the request never reached a server.
+    const hint = e instanceof TypeError
+      ? 'Could not reach the API at ' + (API || location.origin) +
+        '. Is it running? (npm run dev:api)'
+      : e.message;
+    say(hint, true);
+    go.disabled = false;
+  }
+});
+
+function say(text, isError) {
+  status.innerHTML = '<span class="' + (isError ? 'err' : '') + '">' + text + '</span>';
+}
+
+async function poll(callId) {
+  const started = Date.now();
+  for (;;) {
+    const s = await (await fetch(API + '/api/v1/calls/' + callId)).json();
+    const secs = Math.round((Date.now() - started) / 1000);
+
+    if (s.status === 'completed') {
+      say('Completed in ' + secs + 's');
+      activeCallId = callId;
+      render(await (await fetch(API + '/api/v1/calls/' + callId + '/result')).json(), s.timings_ms);
+      loadCalls();
+      go.disabled = false;
+      return;
+    }
+    if (s.status === 'failed') { say(s.error || 'Processing failed', true); go.disabled = false; return; }
+
+    say(s.status === 'queued' ? 'Queued…' : 'Processing… ' + secs + 's');
+    await new Promise(r => setTimeout(r, 2000));
+  }
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function field(label, value) {
+  const shown = value == null ? '<b class="null">not found</b>' : '<b>' + esc(value) + '</b>';
+  return '<div><span>' + label + '</span>' + shown + '</div>';
+}
+
+function render(r, timings) {
+  const m = r.extracted_metadata;
+  const mins = Math.floor(r.call_duration_seconds / 60), secs = r.call_duration_seconds % 60;
+
+  const stages = timings
+    ? Object.entries(timings).map(([k, v]) => '<span class="stage">' + k + ' ' + (v / 1000).toFixed(1) + 's</span>').join('')
+    : '';
+
+  out.innerHTML =
+    '<div class="card"><h2>Extracted metadata</h2><div class="meta">' +
+      field('Agent', m.agent_name) +
+      field('Customer', m.customer_name) +
+      field('Phone', m.customer_phone_number) +
+      '<div><span>Duration</span><b>' + mins + 'm ' + secs + 's</b></div>' +
+    '</div></div>' +
+    (stages ? '<div class="card"><h2>Stage timings</h2><div class="stages">' + stages + '</div></div>' : '') +
+    '<div class="card"><h2>Transcript — ' + r.transcript.length + ' turns</h2><div class="scroll">' +
+      r.transcript.map(t =>
+        '<div class="turn"><span class="time">' + t.start_time + '</span>' +
+        '<span class="who ' + t.speaker + '">' + t.speaker + '</span>' +
+        '<span>' + esc(t.text) + '</span></div>'
+      ).join('') +
+    '</div></div>';
+}
+
+/* ---------- Call history and transcript search ---------- */
+
+const callsEl = $('calls'), searchEl = $('search');
+let activeCallId = null;
+
+function fmtDuration(s) {
+  if (s == null) return '—';
+  return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+}
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
+         d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+async function loadCalls() {
+  try {
+    const d = await (await fetch(API + '/api/v1/calls?limit=20')).json();
+    if (!d.items || d.items.length === 0) {
+      callsEl.innerHTML = '<span class="empty">No calls processed yet.</span>';
+      return;
+    }
+    callsEl.innerHTML = d.items.map(c => {
+      const names = [c.agent_name, c.customer_name].filter(Boolean).join(' · ');
+      const open = c.status === 'completed' ? ' data-open="1"' : '';
+      const active = c.call_id === activeCallId ? ' active' : '';
+      return '<button class="callrow' + active + '"' + open + ' data-id="' + esc(c.call_id) + '">' +
+        '<span class="chip ' + c.status + '">' + c.status + '</span>' +
+        '<span class="names">' + (names ? esc(names) + '<br>' : '') +
+          '<span class="sub">' + esc(c.call_id) + ' · ' + c.turn_count + ' turns</span></span>' +
+        '<span class="sub">' + fmtDuration(c.duration_seconds) + '</span>' +
+        '<span class="sub">' + fmtWhen(c.queued_at) + '</span>' +
+      '</button>';
+    }).join('');
+  } catch { /* API unreachable — the health banner already says so */ }
+}
+
+async function openCall(id) {
+  try {
+    activeCallId = id;
+    const [s, r] = await Promise.all([
+      fetch(API + '/api/v1/calls/' + id).then(x => x.json()),
+      fetch(API + '/api/v1/calls/' + id + '/result').then(x => x.json()),
+    ]);
+    if (r.error) { say(r.error, true); return; }
+    say('Showing ' + id);
+    render(r, s.timings_ms);
+    loadCalls();
+    out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch {
+    say('Could not load ' + id, true);
+  }
+}
+
+callsEl.addEventListener('click', (ev) => {
+  const row = ev.target.closest('[data-open]');
+  if (row) openCall(row.dataset.id);
+});
+
+/* Search runs server-side over every stored transcript; each hit links back to
+   the call it was said in. Debounced so typing does not spam the API. */
+let searchTimer = null;
+searchEl.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const q = searchEl.value.trim();
+  if (q.length < 2) { loadCalls(); return; }
+
+  searchTimer = setTimeout(async () => {
+    try {
+      const d = await (await fetch(API + '/api/v1/calls/search?q=' + encodeURIComponent(q))).json();
+      callsEl.innerHTML = (d.results && d.results.length)
+        ? d.results.map(h =>
+            '<button class="hit" data-open="1" data-id="' + esc(h.call_id) + '">' +
+              '“' + esc(h.text) + '”<br>' +
+              '<span class="sub">' + esc(h.call_id) + ' at ' + h.start_time + '</span>' +
+            '</button>').join('')
+        : '<span class="empty">No transcript lines match.</span>';
+    } catch {
+      callsEl.innerHTML = '<span class="empty">Search failed.</span>';
+    }
+  }, 300);
+});
+
+loadCalls();
+</script>
+</body>
+</html>

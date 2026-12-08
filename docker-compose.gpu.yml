@@ -1,0 +1,18 @@
+# GPU overlay: run on a host with an NVIDIA GPU and the NVIDIA container
+# toolkit.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# Only the worker changes: it gets the GPU and the accuracy configuration the
+# GPU makes affordable — large-v3 plus real audio diarization. The API,
+# database and queue are identical to the CPU deployment.
+services:
+  worker:
+    gpus: all
+    environment:
+      WHISPER_DEVICE: cuda
+      DIARIZE_DEVICE: cuda
+      WHISPER_MODEL: large-v3
+      # ctranslate2 loads CUDA libraries from the pip-installed NVIDIA
+      # packages; they are not on the default library path.
+      LD_LIBRARY_PATH: /opt/venv/lib/python3.11/site-packages/nvidia/cudnn/lib:/opt/venv/lib/python3.11/site-packages/nvidia/cublas/lib

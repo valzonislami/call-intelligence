@@ -1,0 +1,396 @@
+{
+  "info": {
+    "name": "Call Intelligence Engine",
+    "description": "AI-powered call QA and metadata extraction engine.\n\nSubmit a recording, poll until it completes, then fetch the structured payload.\n\n**Before you start:** set the `audioPath` variable to an absolute path to a call recording on your machine, or pick a file manually in the body of *Submit a call*.\n\nThe API and a worker both need to be running:\n```\nnpm run dev:api\nnpm run dev:worker\n```",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3100",
+      "description": "API base URL"
+    },
+    {
+      "key": "callId",
+      "value": "",
+      "description": "Set automatically by 'Submit a call'"
+    },
+    {
+      "key": "audioPath",
+      "value": "",
+      "description": "Absolute path to a recording, e.g. /Users/you/call.mp3"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        },
+        "description": "Readiness plus worker and queue depth. `workers`, `waiting` and `active` show processing capacity and backlog."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('API is up', () => pm.response.to.have.status(200));",
+              "pm.test('queue is reported', () => pm.expect(pm.response.json()).to.have.property('queue'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Submit a call",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "audio",
+              "type": "file",
+              "src": "{{audioPath}}",
+              "description": "The recording. wav, mp3, m4a, flac, ogg \u2014 up to 60 minutes and 300 MB by default."
+            },
+            {
+              "key": "metadata",
+              "type": "text",
+              "value": "{\"call_id\":\"pm_{{$timestamp}}\",\"ani\":\"+12025550147\",\"agent_id\":\"agent_042\",\"country_code\":\"US\"}",
+              "description": "call_id is required. ani is the caller ID from the telephony payload and takes precedence over any number heard in the audio."
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/calls",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "calls"
+          ]
+        },
+        "description": "Returns 202 immediately \u2014 a 60-minute recording is never processed inside the request. The response carries the call id to poll."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('accepted for processing', () => pm.response.to.have.status(202));",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('callId', body.call_id);",
+              "pm.test('status is queued', () => pm.expect(body.status).to.eql('queued'));",
+              "console.log('Polling call:', body.call_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Poll status",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/calls/{{callId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "calls",
+            "{{callId}}"
+          ]
+        },
+        "description": "Send repeatedly until status is `completed`. Once done, `timings_ms` breaks the run down by stage \u2014 transcription is normally the bulk of it."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('call exists', () => pm.response.to.have.status(200));",
+              "console.log('status:', body.status);",
+              "if (body.status === 'completed') {",
+              "  console.log('timings (ms):', JSON.stringify(body.timings_ms));",
+              "} else if (body.status === 'failed') {",
+              "  console.log('error:', body.error);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get result",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/calls/{{callId}}/result",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "calls",
+            "{{callId}}",
+            "result"
+          ]
+        },
+        "description": "The analysis result: call_id, call_duration_seconds, extracted_metadata (agent name, customer name, customer phone) and a speaker-labelled transcript with HH:MM:SS timestamps.\n\nReturns 400 while the call is still processing."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('result is available', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "",
+              "pm.test('matches the result schema', () => {",
+              "  pm.expect(body).to.have.all.keys('call_id', 'call_duration_seconds', 'extracted_metadata', 'transcript');",
+              "  pm.expect(body.extracted_metadata).to.have.all.keys('agent_name', 'customer_name', 'customer_phone_number');",
+              "});",
+              "",
+              "pm.test('timestamps are HH:MM:SS', () => {",
+              "  const turn = body.transcript[0];",
+              "  pm.expect(turn.start_time).to.match(/^\\d{2}:\\d{2}:\\d{2}$/);",
+              "  pm.expect(turn.end_time).to.match(/^\\d{2}:\\d{2}:\\d{2}$/);",
+              "});",
+              "",
+              "pm.test('speakers are Agent or Customer', () => {",
+              "  const speakers = [...new Set(body.transcript.map(t => t.speaker))];",
+              "  speakers.forEach(s => pm.expect(['Agent', 'Customer']).to.include(s));",
+              "});",
+              "",
+              "const agent = body.transcript.filter(t => t.speaker === 'Agent').length;",
+              "console.log(`${body.transcript.length} turns \u2014 Agent ${agent}, Customer ${body.transcript.length - agent}`);",
+              "console.log('metadata:', JSON.stringify(body.extracted_metadata));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List calls",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/calls?limit=20",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "calls"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "20"
+            }
+          ]
+        },
+        "description": "Every processed call, newest first \u2014 the persisted history behind the QA dashboard. Each row carries status, extracted names, duration and turn count."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('list responds', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('carries items and a total', () => {",
+              "  pm.expect(body).to.have.keys('items','total');",
+              "  pm.expect(body.items).to.be.an('array');",
+              "});",
+              "console.log(`${body.total} calls stored`);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Search transcripts",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/calls/search?q=insurance",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "calls",
+            "search"
+          ],
+          "query": [
+            {
+              "key": "q",
+              "value": "insurance"
+            }
+          ]
+        },
+        "description": "Case-insensitive search across every stored transcript turn. This is why turns are database rows rather than a JSON blob: 'every call where someone mentioned price' is a query, not a scan."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('search responds', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('results carry call_id, text and start_time', () => {",
+              "  pm.expect(body.results).to.be.an('array');",
+              "  if (body.results.length) pm.expect(body.results[0]).to.have.keys('call_id','text','start_time');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Errors",
+      "description": "Failure paths, so the validation behaviour is visible without hunting for it.",
+      "item": [
+        {
+          "name": "Unknown call \u2192 404",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls/does_not_exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls",
+                "does_not_exist"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 with a clean message', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid call_id \u2192 400",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "audio",
+                  "type": "file",
+                  "src": "{{audioPath}}"
+                },
+                {
+                  "key": "metadata",
+                  "type": "text",
+                  "value": "{\"call_id\":\"not a valid id!\"}"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls"
+              ]
+            },
+            "description": "call_id is restricted to letters, numbers, hyphen and underscore \u2014 it becomes an object-storage key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('rejected with details', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().details).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing audio \u2192 400",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "metadata",
+                  "type": "text",
+                  "value": "{\"call_id\":\"no_audio_test\"}"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/calls",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "calls"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 when no file is attached', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

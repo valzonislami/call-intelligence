@@ -1,0 +1,3 @@
+# Speech to text with forced alignment and speaker diarization.
+# Pulls in torch, faster-whisper (CTranslate2) and pyannote.audio.
+whisperx>=3.8,<4

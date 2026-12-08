@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.local
+
+# Runtime state
+/storage/
+*.log
+
+# Model weights, downloaded on first run
+*.bin
+*.pt
+*.onnx
+
+# Audio, transcripts and results.
+#
+# Deliberately excluded rather than committed: recordings contain real names,
+# phone numbers and personal circumstances, and licensed sample datasets are
+# not ours to redistribute. `samples/make-sample.sh` regenerates a synthetic
+# call, so the repository stays self-contained without carrying anyone's data.
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.docx
+samples/**/*.json
+samples/*.speakers.tsv
+samples/*.reference.txt
+
+.DS_Store
+.idea/
+.vscode/
+
+# Exclude private documents
+*.pdf
+
+.env.*
+!.env.example
+*.pem
+*.key
+# Keep build contexts free of credentials and local recordings.
+*.p12
+*.pfx

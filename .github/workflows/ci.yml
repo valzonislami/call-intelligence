@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: callqa
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: callqa
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://callqa:local_ci_only@127.0.0.1:5432/callqa
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - run: npm ci
+      - run: npx --no-install prisma generate
+      - run: npm run typecheck
+      - run: npm run test:run
+      - run: npm audit --audit-level=high
+      - run: python -m py_compile python/transcribe.py
+      - name: Test ingestion with real storage and queue services
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ffprobe >/dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg; }
+          npx --no-install prisma migrate deploy
+          node_modules/.bin/tsx src/server.ts > "$RUNNER_TEMP/call-api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:3100/ -o /dev/null
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=16000:cl=mono -t 1 "$RUNNER_TEMP/synthetic.wav"
+          code=$(curl -sS -o "$RUNNER_TEMP/submission.json" -w '%{http_code}' \
+            -F "audio=@$RUNNER_TEMP/synthetic.wav" -F 'metadata={"call_id":"ci_synthetic"}' \
+            http://127.0.0.1:3100/api/v1/calls)
+          test "$code" = 202
+          curl -fsS http://127.0.0.1:3100/api/v1/calls/ci_synthetic > "$RUNNER_TEMP/status.json"
+          node -e "const s=require(process.env.RUNNER_TEMP+'/status.json'); if(s.call_id!=='ci_synthetic'||s.status.toLowerCase()!=='queued') process.exit(1)"

@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+node_modules
+storage
+*.pem
+*.key
+**/*.wav
+**/*.mp3
+**/*.m4a
+**/__pycache__
